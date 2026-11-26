@@ -98,7 +98,12 @@ export const EditableFilePath: React.FC<EditableFilePathProps> = ({ path, onRena
             // 聚焦到输入框
             setTimeout(() => {
                 inputRef.current?.focus();
-                inputRef.current?.select();
+                const input = inputRef.current?.input;
+                if (input) {
+                    const name = input.value;
+                    const dotIndex = name.lastIndexOf('.');
+                    input.setSelectionRange(0, dotIndex > 0 ? dotIndex : name.length);
+                }
             }, 0);
         } else {
             // 非编辑状态下，移除事件监听
