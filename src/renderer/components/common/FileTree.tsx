@@ -13,7 +13,8 @@ import { FileNode } from '@shared/types/index';
 import { useAppContext } from '../../contexts/AppContext';
 import { FileIcon } from './FileIcon';
 import { storage } from '../../utils/storage';
-import { basename, dirname, isTextFile, isVideoFile } from '@shared/utils/fileCommonUtil';
+import { basename, dirname, getExtension, isTextFile, isVideoFile } from '@shared/utils/fileCommonUtil';
+import { normalizeMarkdownLineBreaks } from '@shared/utils/format';
 import { highlightText } from '../../utils/highlight';
 import { EditableFilePath } from './EditableFilePath';
 
@@ -102,6 +103,11 @@ export const FileTree: React.FC = () => {
             }
         }
         return false;
+    };
+
+    const isMarkdownFile = (filePath: string): boolean => {
+        const ext = getExtension(filePath);
+        return ext === 'md' || ext === 'markdown';
     };
 
     const getContextMenuItems = (node: FileNode): MenuProps['items'] => {
@@ -310,6 +316,57 @@ export const FileTree: React.FC = () => {
                 type: 'divider'
             });
         }
+
+        // Markdown 文件添加换行格式化功能
+        if (!node.isDirectory && isMarkdownFile(node.path)) {
+            items.push({
+                key: 'format-markdown',
+                icon: <FileTextOutlined />,
+                label: (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span>格式化</span>
+                        <Tooltip title="把正文中的一个或多个连续换行统一为一个空行（两个换行）；代码块、表格、frontmatter 原样保留，列表块内部保持紧凑">
+                            <InfoCircleOutlined style={{ color: 'var(--xt-text-tertiary)', fontSize: '12px', marginLeft: '8px' }} />
+                        </Tooltip>
+                    </div>
+                ),
+                onClick: async (e) => {
+                    e.domEvent.stopPropagation();
+                    try {
+                        const content = await window.electronAPI.readFile(node.path);
+                        if (typeof content !== 'string') {
+                            message.error('读取文件失败');
+                            return;
+                        }
+                        const formatted = normalizeMarkdownLineBreaks(content);
+                        if (formatted === content) {
+                            message.info('文件已是规范格式，无需修改');
+                            return;
+                        }
+                        const success = await window.electronAPI.writeFile(node.path, formatted);
+                        if (success) {
+                            message.success('格式化完成');
+                            // 当前文件正在预览时通知其重新读取，避免展示或保存旧内容
+                            if (currentFileRef.current === node.path) {
+                                window.dispatchEvent(new CustomEvent('xt-file-content-changed', { detail: node.path }));
+                            }
+                        } else {
+                            message.error('格式化失败，请重试');
+                        }
+                    } catch (error) {
+                        console.error('格式化 Markdown 失败:', error);
+                        message.error('格式化失败');
+                    }
+                }
+            });
+
+            // 添加分隔线
+            items.push({
+                key: 'divider-format-markdown',
+                type: 'divider'
+            });
+        }
+
         // 视频文件添加生成字幕功能
         if (!node.isDirectory && isVideoFile(node.path)) {
             items.push({

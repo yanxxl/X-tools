@@ -73,6 +73,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
     const [editorView, setEditorView] = useState<any>(null);
     const [liteMode, setLiteMode] = useState(false);       // 大文件精简模式
     const [emptyDoc, setEmptyDoc] = useState(false);       // 文档没有任何可渲染内容（空文件/纯空白）
+    const [reloadToken, setReloadToken] = useState(0);     // 外部修改文件内容后自增，触发重新读取
     const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
         storage.get<number>(STORAGE_KEYS.MARKDOWN_SIDEBAR_WIDTH, 250)
     );
@@ -380,6 +381,11 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
 
         const loadMarkdownFile = async () => {
             try {
+                // 外部已改写文件内容，取消尚未落盘的自动保存，避免用旧内容覆盖
+                if (saveTimeoutRef.current) {
+                    clearTimeout(saveTimeoutRef.current);
+                    saveTimeoutRef.current = null;
+                }
                 setLoading(true);
                 setError(null);
                 setOutline([]);
@@ -440,6 +446,22 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
 
         return () => {
             cancelled = true;
+        };
+    }, [filePath, reloadToken]);
+
+    // 其他入口（如文件树右键「格式化」）改写了当前文件时，重新读取并渲染
+    useEffect(() => {
+        const handleContentChanged = (event: Event) => {
+            const detail = (event as CustomEvent<string>).detail;
+            if (!detail || detail === filePath) {
+                setReloadToken(token => token + 1);
+            }
+        };
+
+        window.addEventListener('xt-file-content-changed', handleContentChanged);
+
+        return () => {
+            window.removeEventListener('xt-file-content-changed', handleContentChanged);
         };
     }, [filePath]);
 
