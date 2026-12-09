@@ -16,7 +16,7 @@ const FILE_EXTENSIONS = {
   
   // 视频文件扩展名
   VIDEO: new Set([
-    'mp4','webm','ogg','ogv','mov','m4v','avi','mkv','rm','rmvb'
+    'mp4','webm','ogg','ogv','mov','m4v','avi','mkv','rm','rmvb','3gp'
   ]),
   
   // PDF文件扩展名
@@ -42,7 +42,7 @@ const FILE_EXTENSIONS = {
   
   // 音频文件扩展名
   AUDIO: new Set([
-    'mp3','wav','ogg','m4a','aac','flac','weba','opus'
+    'mp3','wav','ogg','oga','m4a','m4b','aac','flac','weba','opus','mka'
   ]),
   
   // 文本文件扩展名
@@ -83,9 +83,15 @@ const FILE_TYPE_DISPLAY_NAMES: Record<DetectedFileType, string> = {
 };
 
 // electron 支持的媒体格式的后缀列表
+// 依据 Electron 39（Chromium 142）本地实测：以下后缀用 <video src="file://..."> 均可加载
+// 不支持：avi / flv / wmv / asf / mpg(mpeg) / ts / m2ts / rm / rmvb / aiff(aif) / wma / ac3 / mp2
+// 注意：mkv/mka 的 MIME(video/x-matroska) 在 Chromium 142 里尚未标记为支持，
+// 靠内容嗅探播放，因此容器内编码需是 Chromium 能解的（H.264/H.265、VP8/VP9/AV1、AAC/Opus/Vorbis/FLAC/MP3）
 export const ELECTRON_SUPPORTED_MEDIA_FORMATS = [
-  'mp4', 'webm', 'ogg', 'ogv', 'mov', 'm4v',
-  'mp3', 'wav', 'm4a', 'aac', 'flac', 'weba', 'opus'
+  // 视频容器
+  'mp4', 'm4v', 'mov', 'mkv', 'webm', 'ogv', '3gp',
+  // 音频容器
+  'mp3', 'wav', 'flac', 'm4a', 'm4b', 'aac', 'ogg', 'oga', 'opus', 'weba', 'mka'
 ];
 
 /**
