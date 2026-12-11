@@ -28,6 +28,7 @@ import PageSearch from "../common/PageSearch";
 import EditorSearch, { searchHighlightField } from "../common/EditorSearch";
 import { FontSizeAdjuster } from "../common/FontSizeAdjuster";
 import "../common/EditorSearch.css";
+import { markdownPaste } from '../../utils/markdownPaste';
 import { EditableFilePath } from '../common/EditableFilePath';
 import { useAppContext } from '../../contexts/AppContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -1065,6 +1066,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                                         theme={isDark ? 'dark' : 'light'}
                                         extensions={[
                                             markdown(),
+                                            markdownPaste,
                                             EditorView.updateListener.of((update) => {
                                                 if (update.docChanged) {
                                                     handleEditorChange(update.state.doc.toString());
