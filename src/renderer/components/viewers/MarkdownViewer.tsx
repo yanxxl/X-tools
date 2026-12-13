@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MenuProps } from 'antd';
 import { Button, Dropdown, Empty, Flex, Menu, message, Space, Spin, Splitter, Tag, Tooltip, Typography } from 'antd';
-import { CodeOutlined, EditOutlined, EyeOutlined, FileTextOutlined } from '@ant-design/icons';
+import { CodeOutlined, CopyOutlined, EditOutlined, EyeOutlined, FileTextOutlined } from '@ant-design/icons';
 import rehypeMermaid from 'rehype-mermaid';
 import {
     buildOutline,
@@ -500,6 +500,43 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
         }, 1500);
     };
 
+    // ============================== Copy Markdown ==============================
+    // 复制当前 Markdown 原文：使用 contentRef 而非 content，
+    // 因为编辑模式下 content state 不会随输入实时更新
+    const handleCopyMarkdown = async () => {
+        const text = contentRef.current;
+        if (!text) {
+            message.info('当前文件没有可复制的内容');
+            return;
+        }
+
+        try {
+            await navigator.clipboard.writeText(text);
+            message.success('已复制 Markdown 纯文本');
+        } catch (err) {
+            console.error('复制 Markdown 失败:', err);
+            // 剪贴板 API 不可用时的兜底方案
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                if (document.execCommand('copy')) {
+                    message.success('已复制 Markdown 纯文本');
+                } else {
+                    message.error('复制失败');
+                }
+            } catch (fallbackError) {
+                console.error('复制 Markdown 失败:', fallbackError);
+                message.error('复制失败');
+            } finally {
+                document.body.removeChild(textarea);
+            }
+        }
+    };
+
     // ============================== Scroll Position ==============================
     // 监听滚动，节流后防抖保存滚动位置（替代固定间隔轮询，避免无意义的同步写入）
     useEffect(() => {
@@ -952,6 +989,14 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                     )}
 
                     <FontSizeAdjuster />
+
+                    <Tooltip title="复制 Markdown 纯文本">
+                        <Button
+                            icon={<CopyOutlined />}
+                            size="small"
+                            onClick={handleCopyMarkdown}
+                        />
+                    </Tooltip>
 
                     {/* 视图模式切换按钮 */}
                     <Button.Group>
