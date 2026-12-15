@@ -735,7 +735,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                 const element = document.getElementById(item.id);
                 if (element) {
                     console.log('element', [element]);
-                    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    element.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     // 添加临时高亮效果
                     element.classList.add('outline-highlight-animation');
                     setTimeout(() => {
@@ -777,7 +777,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                         view.dispatch({
                             selection: { anchor: targetPos },
                             effects: [
-                                EditorView.scrollIntoView(targetPos, { y: 'center' })
+                                EditorView.scrollIntoView(targetPos, { y: 'start' })
                             ]
                         });
 
