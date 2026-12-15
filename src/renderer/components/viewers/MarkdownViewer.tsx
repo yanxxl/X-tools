@@ -55,9 +55,6 @@ interface MarkdownViewerProps {
 // Mermaid 渲染依赖浏览器环境，在主进程线程池中无法使用，这里注册给渲染进程侧的解析兜底路径
 setMermaidPlugin(rehypeMermaid);
 
-/** 大纲最大渲染条数：超大文档可能有上万标题，全量渲染会拖垮界面 */
-const MAX_OUTLINE_ITEMS = 1000;
-
 /** 每帧用于插入 DOM 的时间预算（毫秒），保证渐进渲染期间界面不冻结 */
 const RENDER_FRAME_BUDGET = 12;
 
@@ -894,10 +891,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
         return rows;
     }, [outline, collapsedIds, matchingOutlineIds, outlineKeyword]);
 
-    const visibleOutlineRows = outlineRows.length > MAX_OUTLINE_ITEMS
-        ? outlineRows.slice(0, MAX_OUTLINE_ITEMS)
-        : outlineRows;
-
     const visibleCollapsedIds = useMemo(
         () => collectVisibleCollapsedIds(outline, collapsedIds),
         [outline, collapsedIds]
@@ -1312,7 +1305,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
 
                             {/* 大纲树列表 */}
                             <div className="markdown-outline-list" ref={outlineListRef}>
-                                {visibleOutlineRows.length === 0 ? (
+                                {outlineRows.length === 0 ? (
                                     <div className="markdown-outline-empty">
                                         {outline.length === 0
                                             ? (stage === 'parsing' ? '正在解析大纲…' : '暂无大纲')
@@ -1320,7 +1313,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                                     </div>
                                 ) : (
                                     <>
-                                        {visibleOutlineRows.map(row => {
+                                        {outlineRows.map(row => {
                                             const { item, depth, hasChildren, collapsed, matched } = row;
                                             const isActive = activeHeadingId === item.id;
                                             return (
@@ -1354,11 +1347,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                                                 </div>
                                             );
                                         })}
-                                        {outlineRows.length > MAX_OUTLINE_ITEMS && (
-                                            <div className="markdown-outline-truncated">
-                                                仅显示前 {MAX_OUTLINE_ITEMS} 项（共 {outlineRows.length} 项）
-                                            </div>
-                                        )}
                                     </>
                                 )}
                             </div>

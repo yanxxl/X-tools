@@ -553,10 +553,3 @@
     color: var(--xt-text-tertiary);
     font-size: 12px;
 }
-
-.markdown-outline-truncated {
-    padding: 6px 8px;
-    font-size: 12px;
-    color: var(--xt-text-tertiary);
-    user-select: none;
-}
