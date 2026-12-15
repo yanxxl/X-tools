@@ -417,3 +417,146 @@
     background-color: var(--xt-highlight-bg) !important;
     transition: background-color 0.3s ease-out;
 }
+
+/* 左侧大纲面板 */
+.markdown-outline-panel {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.markdown-outline-toolbar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--xt-border-light);
+}
+
+.markdown-outline-toolbar.searching {
+    justify-content: space-between;
+}
+
+.markdown-outline-filter-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.markdown-outline-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.markdown-outline-actions .anticon {
+    font-size: 15px;
+}
+
+.markdown-outline-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 6px 16px;
+}
+
+.markdown-outline-list::-webkit-scrollbar {
+    width: 6px;
+}
+
+.markdown-outline-list::-webkit-scrollbar-track {
+    background: var(--xt-scrollbar-track);
+}
+
+.markdown-outline-list::-webkit-scrollbar-thumb {
+    background: var(--xt-scrollbar-thumb);
+    border-radius: 3px;
+}
+
+.markdown-outline-list::-webkit-scrollbar-thumb:hover {
+    background: var(--xt-scrollbar-thumb-hover);
+}
+
+.markdown-outline-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 4px 6px 4px 0;
+    border-radius: 4px;
+    cursor: pointer;
+    color: var(--xt-text);
+    font-size: 13px;
+    line-height: 1.5;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.markdown-outline-item:hover {
+    background-color: var(--xt-bg-hover);
+}
+
+.markdown-outline-item.active {
+    background-color: var(--xt-color-primary-bg);
+    color: var(--xt-color-primary);
+    font-weight: 500;
+}
+
+.markdown-outline-caret {
+    flex-shrink: 0;
+    width: 18px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    margin-top: 1px;
+    border: none;
+    background: transparent;
+    color: var(--xt-text-tertiary);
+    cursor: pointer;
+    border-radius: 3px;
+    font-size: 11px;
+}
+
+.markdown-outline-caret:hover {
+    background-color: var(--xt-bg-hover);
+    color: var(--xt-text);
+}
+
+.markdown-outline-caret-placeholder {
+    flex-shrink: 0;
+    width: 18px;
+    height: 20px;
+    display: inline-block;
+}
+
+.markdown-outline-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.markdown-outline-match {
+    background-color: var(--xt-highlight-bg);
+    color: inherit;
+    padding: 0 1px;
+    border-radius: 2px;
+}
+
+.markdown-outline-empty {
+    padding: 24px 12px;
+    text-align: center;
+    color: var(--xt-text-tertiary);
+    font-size: 12px;
+}
+
+.markdown-outline-truncated {
+    padding: 6px 8px;
+    font-size: 12px;
+    color: var(--xt-text-tertiary);
+    user-select: none;
+}

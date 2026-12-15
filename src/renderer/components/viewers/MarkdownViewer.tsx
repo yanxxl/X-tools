@@ -1,7 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { MenuProps } from 'antd';
-import { Button, Dropdown, Empty, Flex, Menu, message, Space, Spin, Splitter, Tag, Tooltip, Typography } from 'antd';
-import { CodeOutlined, CopyOutlined, EditOutlined, EyeOutlined, FileTextOutlined } from '@ant-design/icons';
+import { Button, Dropdown, Empty, Flex, Input, message, Space, Spin, Splitter, Tag, Tooltip } from 'antd';
+import {
+    CodeOutlined,
+    CopyOutlined,
+    DownOutlined,
+    EditOutlined,
+    EyeOutlined,
+    FileTextOutlined,
+    NodeCollapseOutlined,
+    NodeExpandOutlined,
+    PushpinFilled,
+    PushpinOutlined,
+    RightOutlined,
+    SearchOutlined
+} from '@ant-design/icons';
 import rehypeMermaid from 'rehype-mermaid';
 import {
     buildOutline,
@@ -57,6 +70,35 @@ const SEGMENT_SIZE = 384 * 1024;
 /** 分段解析的并发度：允许多段同时解析，缩短整体完成时间 */
 const PARSE_CONCURRENCY = 2;
 
+/** 大纲树的一行（已完成折叠/筛选后的可见项） */
+interface OutlineRow {
+    item: OutlineItem;
+    depth: number;
+    hasChildren: boolean;
+    collapsed: boolean;
+    matched: boolean;
+}
+
+/**
+ * 收集当前可见且处于折叠状态的可展开节点
+ * 祖先已折叠的节点不可见，不计入本次“展开一层”的范围
+ */
+function collectVisibleCollapsedIds(items: OutlineItem[], collapsedIds: Set<string>): string[] {
+    const result: string[] = [];
+    const walk = (nodes: OutlineItem[]) => {
+        for (const node of nodes) {
+            if (!node.children || node.children.length === 0) continue;
+            if (collapsedIds.has(node.id)) {
+                result.push(node.id);
+            } else {
+                walk(node.children);
+            }
+        }
+    };
+    walk(items);
+    return result;
+}
+
 export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileName, initialLine }) => {
     const { setCurrentFile } = useAppContext();
     const { isDark } = useTheme();
@@ -78,6 +120,13 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
     const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
         storage.get<number>(STORAGE_KEYS.MARKDOWN_SIDEBAR_WIDTH, 250)
     );
+    const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set()); // 已折叠的大纲节点
+    const [outlineFilter, setOutlineFilter] = useState('');                   // 大纲筛选关键词
+    const [showOutlineFilter, setShowOutlineFilter] = useState(false);        // 是否显示大纲筛选输入框
+    const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null); // 当前高亮的大纲项
+    const [followScroll, setFollowScroll] = useState<boolean>(() =>
+        storage.get<boolean>(STORAGE_KEYS.MARKDOWN_OUTLINE_FOLLOW_SCROLL, true)
+    ); // 滚动锁定：内容滚动时同步高亮当前标题
 
 
     // ============================== Refs ==============================
@@ -85,6 +134,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
     const lastSavedContentRef = useRef<string>('');
     const editorRef = useRef<any>(null);
     const previewContainerRef = useRef<HTMLDivElement>(null);
+    const outlineListRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<string>('');        // 当前原文（避免大字符串反复进 state）
     const queueRef = useRef<{ items: string[]; index: number }>({ items: [], index: 0 }); // 待挂载的 HTML 分片队列
     const allChunksRef = useRef<string[]>([]);    // 已解析的全部分片，用于切回预览模式时重建 DOM
@@ -390,6 +440,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                 setLoading(true);
                 setError(null);
                 setOutline([]);
+                setCollapsedIds(new Set());
+                setOutlineFilter('');
+                setShowOutlineFilter(false);
+                setActiveHeadingId(null);
                 setFirstPaint(false);
                 setEmptyDoc(false);
                 setStage('reading');
@@ -675,6 +729,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
     // 处理大纲点击
     const handleOutlineClick = (item: OutlineItem) => {
         console.log(`跳转到大纲项: ${item.title}, 视图模式: ${viewMode}`);
+        setActiveHeadingId(item.id);
 
         // 增加延迟确保 DOM 已经完全渲染
         setTimeout(() => {
@@ -772,57 +827,224 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
         }, 300);
     };
 
-    // 生成大纲菜单项 - 使用扁平化结构避免事件冒泡
-    const generateMenuItems = (items: OutlineItem[]): MenuProps['items'] => {
-        const flattenItems = (items: OutlineItem[], level = 0): OutlineItem[] => {
-            const result: OutlineItem[] = [];
+    // ============================== Outline Tree ==============================
+    // 父级关系与可折叠节点，供折叠/展开、滚动定位使用
+    const { parentIdMap, expandableIds } = useMemo(() => {
+        const parents = new Map<string, string>();
+        const expandables = new Set<string>();
+        const walk = (items: OutlineItem[], parent?: string) => {
             for (const item of items) {
-                result.push({ ...item, level });
+                if (parent) parents.set(item.id, parent);
                 if (item.children && item.children.length > 0) {
-                    result.push(...flattenItems(item.children, level + 1));
+                    expandables.add(item.id);
+                    walk(item.children, item.id);
                 }
             }
-            return result;
         };
+        walk(outline);
+        return { parentIdMap: parents, expandableIds: expandables };
+    }, [outline]);
 
-        const allItems = flattenItems(items);
-        // 超大文档可能有上万个标题，全量渲染会拖垮界面，这里只渲染前若干项
-        const visibleItems = allItems.length > MAX_OUTLINE_ITEMS
-            ? allItems.slice(0, MAX_OUTLINE_ITEMS)
-            : allItems;
+    const outlineKeyword = outlineFilter.trim().toLowerCase();
 
-        const menu: NonNullable<MenuProps['items']> = visibleItems.map(item => ({
-            key: `${item.id}-${item.level}`,
-            label: (
-                <div
-                    style={{ paddingLeft: `${item.level * 16}px` }}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        handleOutlineClick(item);
-                    }}
-                >
-                    {item.title}
-                </div>
-            ),
-        }));
+    // 筛选时命中的节点集合（包含命中项的祖先，保证层级路径可见）
+    const matchingOutlineIds = useMemo(() => {
+        if (!outlineKeyword) return null;
+        const matched = new Set<string>();
+        const walk = (items: OutlineItem[]): boolean => {
+            let any = false;
+            for (const item of items) {
+                const childMatched = walk(item.children || []);
+                const selfMatched = item.title.toLowerCase().includes(outlineKeyword);
+                if (selfMatched || childMatched) {
+                    matched.add(item.id);
+                    any = true;
+                }
+            }
+            return any;
+        };
+        walk(outline);
+        return matched;
+    }, [outline, outlineKeyword]);
 
-        if (allItems.length > visibleItems.length) {
-            menu.push({
-                key: '__outline_truncated__',
-                disabled: true,
-                label: (
-                    <div style={{ paddingLeft: 16, fontSize: 12, color: 'var(--xt-text-tertiary)' }}>
-                        仅显示前 {MAX_OUTLINE_ITEMS} 项（共 {allItems.length} 项）
-                    </div>
-                )
-            });
-        }
+    // 根据折叠状态与筛选条件生成可见的扁平行
+    const outlineRows = useMemo<OutlineRow[]>(() => {
+        const rows: OutlineRow[] = [];
+        const walk = (items: OutlineItem[], depth: number) => {
+            for (const item of items) {
+                const hasChildren = item.children && item.children.length > 0;
+                if (matchingOutlineIds) {
+                    if (!matchingOutlineIds.has(item.id)) continue;
+                    rows.push({
+                        item,
+                        depth,
+                        hasChildren,
+                        collapsed: false,
+                        matched: item.title.toLowerCase().includes(outlineKeyword)
+                    });
+                    if (hasChildren) walk(item.children, depth + 1);
+                } else {
+                    const collapsed = hasChildren && collapsedIds.has(item.id);
+                    rows.push({ item, depth, hasChildren, collapsed, matched: false });
+                    if (hasChildren && !collapsed) walk(item.children, depth + 1);
+                }
+            }
+        };
+        walk(outline, 0);
+        return rows;
+    }, [outline, collapsedIds, matchingOutlineIds, outlineKeyword]);
 
-        return menu;
+    const visibleOutlineRows = outlineRows.length > MAX_OUTLINE_ITEMS
+        ? outlineRows.slice(0, MAX_OUTLINE_ITEMS)
+        : outlineRows;
+
+    const visibleCollapsedIds = useMemo(
+        () => collectVisibleCollapsedIds(outline, collapsedIds),
+        [outline, collapsedIds]
+    );
+    const allOutlineExpanded = visibleCollapsedIds.length === 0;
+
+    const toggleOutlineItem = (id: string) => {
+        setCollapsedIds(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) {
+                next.delete(id);
+            } else {
+                next.add(id);
+            }
+            return next;
+        });
     };
 
-    const menuItems = generateMenuItems(outline);
+    // 单个展开按钮：每次展开一层；已全部展开时点击则全部折叠，循环切换
+    const toggleOutlineExpandLevel = () => {
+        if (allOutlineExpanded) {
+            setCollapsedIds(new Set(expandableIds));
+            return;
+        }
+        setCollapsedIds(prev => {
+            const next = new Set(prev);
+            for (const id of visibleCollapsedIds) {
+                next.delete(id);
+            }
+            return next;
+        });
+    };
+
+    const toggleFollowScroll = () => {
+        setFollowScroll(prev => {
+            const next = !prev;
+            storage.set(STORAGE_KEYS.MARKDOWN_OUTLINE_FOLLOW_SCROLL, next);
+            return next;
+        });
+    };
+
+    // 切换筛选输入框显示：收起时清空关键词，避免隐藏条件下仍过滤大纲
+    const toggleOutlineFilter = () => {
+        if (showOutlineFilter) {
+            setShowOutlineFilter(false);
+            setOutlineFilter('');
+        } else {
+            setShowOutlineFilter(true);
+        }
+    };
+
+    // 滚动锁定：内容滚动时计算视口顶部的标题并高亮对应大纲项
+    useEffect(() => {
+        if (viewMode !== 'rendered' || !followScroll) return;
+        const container = previewContainerRef.current;
+        if (!container) return;
+
+        let rafId: number | null = null;
+
+        const updateActiveHeading = () => {
+            rafId = null;
+            const headings = container.querySelectorAll<HTMLElement>('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]');
+            if (headings.length === 0) return;
+
+            const threshold = container.getBoundingClientRect().top + 96;
+            let currentId: string | null = null;
+            for (const heading of headings) {
+                if (heading.getBoundingClientRect().top <= threshold) {
+                    currentId = heading.id;
+                } else {
+                    break;
+                }
+            }
+            if (!currentId) {
+                currentId = headings[0].id;
+            } else if (container.scrollTop + container.clientHeight >= container.scrollHeight - 2) {
+                // 滚到底部时，最后一个标题可能还没越过阈值，直接高亮最后一个
+                currentId = headings[headings.length - 1].id;
+            }
+
+            const nextId = currentId;
+            setActiveHeadingId(prev => (prev === nextId ? prev : nextId));
+        };
+
+        const handleScroll = () => {
+            if (rafId === null) {
+                rafId = requestAnimationFrame(updateActiveHeading);
+            }
+        };
+
+        // 等下一帧再计算，确保新挂载的分片已经插入 DOM
+        rafId = requestAnimationFrame(updateActiveHeading);
+        container.addEventListener('scroll', handleScroll, { passive: true });
+        return () => {
+            container.removeEventListener('scroll', handleScroll);
+            if (rafId !== null) cancelAnimationFrame(rafId);
+        };
+    }, [viewMode, followScroll, outline, parseDone, firstPaint, loading]);
+
+    // 滚动锁定开启时，自动展开当前高亮项的祖先，避免高亮被折叠隐藏
+    useEffect(() => {
+        if (!followScroll || !activeHeadingId) return;
+        setCollapsedIds(prev => {
+            let next: Set<string> | null = null;
+            let parent = parentIdMap.get(activeHeadingId);
+            while (parent) {
+                if (prev.has(parent)) {
+                    if (!next) next = new Set(prev);
+                    next.delete(parent);
+                }
+                parent = parentIdMap.get(parent);
+            }
+            return next ?? prev;
+        });
+    }, [activeHeadingId, followScroll, parentIdMap]);
+
+    // 侧栏大纲自动滚动，让当前高亮项始终可见
+    useEffect(() => {
+        if (!followScroll || !activeHeadingId) return;
+        const list = outlineListRef.current;
+        if (!list) return;
+        const activeEl = list.querySelector<HTMLElement>(`[data-outline-id="${CSS.escape(activeHeadingId)}"]`);
+        if (!activeEl) return;
+
+        const listRect = list.getBoundingClientRect();
+        const itemRect = activeEl.getBoundingClientRect();
+        const padding = 8;
+        if (itemRect.top < listRect.top) {
+            list.scrollTop -= listRect.top - itemRect.top + padding;
+        } else if (itemRect.bottom > listRect.bottom) {
+            list.scrollTop += itemRect.bottom - listRect.bottom + padding;
+        }
+    }, [activeHeadingId, followScroll, outlineRows, collapsedIds, outlineKeyword]);
+
+    // 渲染标题，并将筛选关键词高亮
+    const renderOutlineTitle = (title: string, matched: boolean) => {
+        if (!matched || !outlineKeyword) return title;
+        const escaped = outlineFilter.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const parts = title.split(new RegExp(`(${escaped})`, 'ig'));
+        return parts.map((part, index) =>
+            index % 2 === 1 ? (
+                <mark key={index} className="markdown-outline-match">{part}</mark>
+            ) : (
+                part
+            )
+        );
+    };
 
     // ============================== Context Menu ==============================
     const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -1034,13 +1256,113 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                         size={sidebarWidth}
                         min={'10%'}
                         max={'50%'}
-                        style={{ background: 'var(--xt-bg-container)', padding: '16px 0px' }}
+                        style={{ background: 'var(--xt-bg-container)', overflow: 'hidden' }}
                         collapsible
                     >
-                        <Menu
-                            mode="inline"
-                            items={menuItems}
-                        />
+                        <div className="markdown-outline-panel">
+                            {/* 大纲工具条：筛选 / 逐层展开与全部折叠 / 滚动锁定 */}
+                            <div className={`markdown-outline-toolbar${showOutlineFilter ? ' searching' : ''}`}>
+                                {showOutlineFilter && (
+                                    <Input
+                                        size="small"
+                                        allowClear
+                                        autoFocus
+                                        prefix={<SearchOutlined />}
+                                        placeholder="筛选大纲标题"
+                                        aria-label="筛选大纲标题"
+                                        className="markdown-outline-filter-input"
+                                        value={outlineFilter}
+                                        onChange={(event) => setOutlineFilter(event.target.value)}
+                                    />
+                                )}
+                                <div className="markdown-outline-actions">
+                                    <Tooltip title={showOutlineFilter ? '收起筛选' : '筛选大纲标题'}>
+                                        <Button
+                                            size="small"
+                                            type={showOutlineFilter ? 'primary' : 'text'}
+                                            icon={<SearchOutlined />}
+                                            aria-pressed={showOutlineFilter}
+                                            onClick={toggleOutlineFilter}
+                                        />
+                                    </Tooltip>
+                                    <Tooltip title={allOutlineExpanded ? '全部折叠' : '展开一层'}>
+                                        <Button
+                                            size="small"
+                                            type="text"
+                                            icon={allOutlineExpanded ? <NodeCollapseOutlined /> : <NodeExpandOutlined />}
+                                            disabled={!!outlineKeyword || expandableIds.size === 0}
+                                            onClick={toggleOutlineExpandLevel}
+                                        />
+                                    </Tooltip>
+                                    <Tooltip
+                                        title={followScroll
+                                            ? '滚动锁定已开启：内容滚动时高亮并定位当前标题'
+                                            : '滚动锁定已关闭：点击开启后内容滚动会高亮当前标题'}
+                                    >
+                                        <Button
+                                            size="small"
+                                            type={followScroll ? 'primary' : 'text'}
+                                            icon={followScroll ? <PushpinFilled /> : <PushpinOutlined />}
+                                            aria-pressed={followScroll}
+                                            onClick={toggleFollowScroll}
+                                        />
+                                    </Tooltip>
+                                </div>
+                            </div>
+
+                            {/* 大纲树列表 */}
+                            <div className="markdown-outline-list" ref={outlineListRef}>
+                                {visibleOutlineRows.length === 0 ? (
+                                    <div className="markdown-outline-empty">
+                                        {outline.length === 0
+                                            ? (stage === 'parsing' ? '正在解析大纲…' : '暂无大纲')
+                                            : (outlineKeyword ? '未找到匹配的标题' : '暂无大纲')}
+                                    </div>
+                                ) : (
+                                    <>
+                                        {visibleOutlineRows.map(row => {
+                                            const { item, depth, hasChildren, collapsed, matched } = row;
+                                            const isActive = activeHeadingId === item.id;
+                                            return (
+                                                <div
+                                                    key={item.id}
+                                                    data-outline-id={item.id}
+                                                    className={`markdown-outline-item${isActive ? ' active' : ''}`}
+                                                    style={{ paddingLeft: 8 + depth * 14 }}
+                                                    title={item.title}
+                                                    onClick={() => handleOutlineClick(item)}
+                                                >
+                                                    {hasChildren && !outlineKeyword ? (
+                                                        <button
+                                                            type="button"
+                                                            className="markdown-outline-caret"
+                                                            title={collapsed ? '展开' : '折叠'}
+                                                            aria-label={collapsed ? '展开' : '折叠'}
+                                                            onClick={(event) => {
+                                                                event.stopPropagation();
+                                                                toggleOutlineItem(item.id);
+                                                            }}
+                                                        >
+                                                            {collapsed ? <RightOutlined /> : <DownOutlined />}
+                                                        </button>
+                                                    ) : (
+                                                        <span className="markdown-outline-caret-placeholder" />
+                                                    )}
+                                                    <span className="markdown-outline-title">
+                                                        {renderOutlineTitle(item.title, matched)}
+                                                    </span>
+                                                </div>
+                                            );
+                                        })}
+                                        {outlineRows.length > MAX_OUTLINE_ITEMS && (
+                                            <div className="markdown-outline-truncated">
+                                                仅显示前 {MAX_OUTLINE_ITEMS} 项（共 {outlineRows.length} 项）
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        </div>
                     </Splitter.Panel>
 
                     <Splitter.Panel style={{ background: 'var(--xt-bg-container)' }}>
