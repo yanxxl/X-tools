@@ -145,6 +145,8 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
     const dirtyRef = useRef(false);               // 编辑后预览是否需要刷新
     const isLargeRef = useRef(false);             // 当前文档是否为大文件
     const viewModeRef = useRef(viewMode);         // 供防抖回调读取最新视图模式
+    const outlineAutoScrollRef = useRef(false);   // 点击大纲跳转期间暂停大纲自动滚动
+    const releaseOutlineAutoScrollRef = useRef<(() => void) | null>(null); // 结束暂停的清理函数
 
     // ============================== View Mode Switching ==============================
     // 切到编辑模式：把最新原文同步给编辑器，避免重新挂载后显示编辑前的内容。
@@ -654,6 +656,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
                 cancelAnimationFrame(rafRef.current);
                 rafRef.current = null;
             }
+            releaseOutlineAutoScrollRef.current?.();
         };
     }, []);
 
@@ -723,9 +726,48 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
     };
 
     // ============================== Outline Handling ==============================
+    // 点击大纲触发页面跳转时，内容滚动会连续更新高亮标题，
+    // 此时需要冻结大纲列表的自动滚动，避免大纲跟着跳动的页面滚动
+    const suppressOutlineAutoScroll = () => {
+        releaseOutlineAutoScrollRef.current?.();
+
+        outlineAutoScrollRef.current = true;
+        const container = previewContainerRef.current;
+        const isSourceMode = viewMode === 'source';
+        let idleTimer: NodeJS.Timeout | null = null;
+        let maxTimer: NodeJS.Timeout | null = null;
+
+        const release = () => {
+            if (idleTimer) {
+                clearTimeout(idleTimer);
+                idleTimer = null;
+            }
+            if (maxTimer) {
+                clearTimeout(maxTimer);
+                maxTimer = null;
+            }
+            container?.removeEventListener('scroll', onScroll);
+            outlineAutoScrollRef.current = false;
+            releaseOutlineAutoScrollRef.current = null;
+        };
+
+        const onScroll = () => {
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(release, 150);
+        };
+
+        // 预览模式等待平滑滚动停止后恢复；原文模式没有容器滚动事件，用短定时兜底
+        maxTimer = setTimeout(release, isSourceMode ? 600 : 2000);
+        if (!isSourceMode) {
+            container?.addEventListener('scroll', onScroll, { passive: true });
+        }
+        releaseOutlineAutoScrollRef.current = release;
+    };
+
     // 处理大纲点击
     const handleOutlineClick = (item: OutlineItem) => {
         console.log(`跳转到大纲项: ${item.title}, 视图模式: ${viewMode}`);
+        suppressOutlineAutoScroll();
         setActiveHeadingId(item.id);
 
         // 增加延迟确保 DOM 已经完全渲染
@@ -1010,6 +1052,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ filePath, fileNa
     // 侧栏大纲自动滚动，让当前高亮项始终可见
     useEffect(() => {
         if (!followScroll || !activeHeadingId) return;
+        if (outlineAutoScrollRef.current) return; // 点击跳转期间保持大纲静止
         const list = outlineListRef.current;
         if (!list) return;
         const activeEl = list.querySelector<HTMLElement>(`[data-outline-id="${CSS.escape(activeHeadingId)}"]`);
